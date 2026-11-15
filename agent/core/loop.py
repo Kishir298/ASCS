@@ -1369,6 +1369,10 @@ def run_agent(
     tracker: StateTracker | None = None,
 ) -> LoopResult:
     workspace = Workspace(config.workspace)
+    if approver is None:
+        from agent.approval import broker_approver
+
+        approver = broker_approver()
     loop = AgentLoop(
         config,
         client,
@@ -1395,10 +1399,13 @@ def run_graph_agent(
 ) -> GraphLoopResult:
     """Run the task-graph-driven pipeline end-to-end (plan -> execute -> verify)."""
     workspace = Workspace(config.workspace)
+    from agent.approval import broker_approver
+
     loop = AgentLoop(
         config,
         client,
         workspace,
+        approver=broker_approver(),
         log=log,
         event_sink=event_sink,
         should_stop=should_stop,
