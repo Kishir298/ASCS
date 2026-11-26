@@ -9,8 +9,13 @@ writes, runs, and verifies code inside an explicit workspace directory, and
 keeps humans in control through three session modes, a live web UI, and
 real STOP/cancellation.
 
-- **Zero runtime dependencies** — standard library only, driven by your local
-  Ollama server by default. Ollama-local mode sends no code off-machine; optional OpenAI-compatible providers (OpenAI/Anthropic/Grok/Google/DeepSeek via config, LiteLLM/OpenCode) are explicit opt-in and do leave the machine.
+- **Standalone** — ASCS runs on its own; no CORE/RESCS connection is required
+  (`requires-core: false` in `compatibility.json`).
+- **Zero runtime dependencies** — standard library only. Model access defaults
+  to your local **Ollama** server, and Ollama-local mode sends no code
+  off-machine. ASCS is not Ollama-only: **OpenAI, Anthropic, Grok, Google and
+  DeepSeek** (plus any OpenAI-compatible endpoint) are supported through
+  explicit configuration and are opt-in, so they do leave the machine.
 - **Explicit lifecycle** — every run moves through
   `RECEIVING_TASK → PLANNING → EXECUTING → VERIFYING → COMPLETE`
   (or `FAILED` / `CANCELLED` / `TIMEOUT`), visible live in the UI.
@@ -38,6 +43,11 @@ real STOP/cancellation.
 > TUI uses stdlib `curses`. `python` transparently falls back to `python3`
 > where only the latter exists, so `pytest` passes inside or outside a venv.
 > Use `.venv/bin/python -m pytest -q` on any OS for the canonical run.
+> **Python >= 3.12** is required on every platform. On **Linux ARM64 Raspberry
+> Pi** the installed command runs a protected **headless, generation-only**
+> path: text/code generation with resource admission, **no agent tools, no
+> TUI, no code execution** (see
+> [ASCS Pi handoff](docs/ASCS-Pi-Update-2026-11-06.md)).
 
 ## Install (Windows PowerShell)
 
@@ -76,6 +86,17 @@ python -m pip install -r requirements.txt
 # 5. verify the local environment
 risa --doctor
 risa --check
+```
+
+The package installs two console entry points: **`ascs`** (primary launcher,
+terminal interface by default) and **`risa`** (legacy alias, same CLI and
+flags). Setup and diagnostics:
+
+```bash
+ascs setup        # private per-user state; offline, never downloads a model
+ascs doctor       # read-only diagnostics (same report as risa --doctor)
+ascs --check      # Ollama connectivity / model check (same as risa --check)
+ascs              # interactive terminal interface
 ```
 
 If you can't activate the environment, call the venv's interpreter directly:
@@ -354,6 +375,23 @@ The `AGENT_NUM_CTX` / `AGENT_NUM_PREDICT` values are sent **only** to the native
 Ollama `/api/chat` endpoint (as `options`); they are never forwarded to an
 OpenAI-compatible endpoint. See `docs/OLLAMA_SETUP.md` for the full local-model
 setup and verification, including the OpenCode `ollama/qwen3-coder:30b` + fallback `qwen2.5-coder:14b` config. Max-chunking splits a 300k-token objective into feasible `~8k` shards within the 65k window.
+
+## Integrations and CORE status
+
+- **ASIS** — implemented: a running session can export a structured handover
+  state (`AgentLoop.export_handover_state`, tested in
+  `tests/core/test_handover_state.py`) so ASIS can continue the work.
+- **Model providers** — implemented: Ollama local plus OpenAI, Anthropic,
+  Grok, Google and DeepSeek through explicit configuration (not Ollama-only).
+- **CORE (RISARMS portal)** — **declared only, not implemented.**
+  `compatibility.json` carries an optional `core_integration` metadata block
+  (protocol versions `0.3.0`/`0.4.0`, credential env `ASCS_CORE_CREDENTIAL`,
+  enable env `ASCS_CORE_ENABLED`, `offline_fallback: true`), but this release
+  has **no runtime CORE client**: ASCS does not connect to CORE, and device
+  verification, authentication and CORE permission enforcement do **not**
+  exist or get enforced. Setting `ASCS_CORE_ENABLED` has no runtime effect.
+  ASCS ships standalone (`requires-core: false`) and works fully without
+  CORE; treat the block as a forward-looking contract in metadata only.
 
 ## Development
 

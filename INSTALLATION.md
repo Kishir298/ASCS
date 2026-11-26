@@ -14,6 +14,7 @@ pipx install .                     # globally available command
 
 ## Windows
 
+- Primary validated platform.
 - Windows 10 22H2 and Windows 11 (x64; ARM64 where wheels exist).
 - PowerShell 5.1 is supported; WSL and Bash are not required.
 - `windows-curses` is installed automatically on Windows for the TUI.
@@ -26,10 +27,18 @@ pipx install .                     # globally available command
 
 ## Linux
 
-- x86_64 and ARM64 where wheels exist.
+- x86_64 and ARM64 where wheels exist; development/CI platform.
 - `~/.local/bin` must be on `PATH` for pipx/pip user installs.
+- **Raspberry Pi (Linux ARM64):** the installed command takes a protected
+  **headless, generation-only** path — text/code generation with resource
+  admission, **no agent tools and no TUI** (experimental; see
+  `docs/ASCS-Pi-Update-2026-11-06.md`). It requires Python 3.12+ (the Pi OS
+  system interpreter may be older).
 
 ## Commands
+
+The package installs two console entry points: `ascs` (primary) and the
+legacy `risa` alias (same CLI and flags).
 
 ```bash
 ascs --help
@@ -46,14 +55,22 @@ paths it uses).
 
 ## Models
 
-ASCS supports Ollama locally and OpenAI-compatible cloud providers through
-explicit configuration. Providers are never hard-coded; user-supplied API keys
-are read from the environment and are not written into logs.
+ASCS runs against **Ollama locally** by default and also supports **OpenAI,
+Anthropic, Grok, Google and DeepSeek** (plus OpenAI-compatible custom
+endpoints) through explicit configuration — it is not Ollama-only. Providers
+are never hard-coded; user-supplied API keys are read from the environment
+and are not written into logs.
 
-## CORE integration (optional)
+## CORE integration (declared metadata only)
 
-CORE is optional. When enabled, device verification, authentication and CORE
-permissions are enforced; ASCS remains fully usable when CORE is unreachable.
+CORE is optional and **not implemented at runtime**. `compatibility.json`
+declares an optional `core_integration` block (protocol versions
+`0.3.0`/`0.4.0`, credential env `ASCS_CORE_CREDENTIAL`, enable env
+`ASCS_CORE_ENABLED`, offline fallback), but this release ships **no CORE
+client**: ASCS does not connect to CORE, and no device verification,
+authentication or CORE permission enforcement runs or is enforced — setting
+`ASCS_CORE_ENABLED` has no effect. ASCS is standalone (`requires-core:
+false`) and fully usable with or without CORE.
 
 ## Updating and uninstalling
 

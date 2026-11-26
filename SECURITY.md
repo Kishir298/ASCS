@@ -14,8 +14,9 @@ Report vulnerabilities privately to the repository owner.
   do not count as verification.
 - Controlled command execution with timeouts, cancellation and clean process
   termination.
-- CORE credentials are optional and runtime-only; CORE-disabled operation is
-  the default.
+- CORE integration is declared in compatibility metadata only; no CORE client
+  exists, no CORE credential is read or stored, and ASCS runs standalone with
+  CORE-disabled operation as the only mode.
 - Release artifacts carry SHA-256 checksums and an SBOM.
 - GitHub Actions use least-privilege permissions.
 
