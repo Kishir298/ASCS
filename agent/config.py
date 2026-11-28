@@ -121,6 +121,7 @@ class AgentConfig:
     max_iterations: int = DEFAULT_MAX_ITERATIONS
     mode: str = "AUTO"  # PLAN, BUILD or AUTO (SAFE accepted as overlay)
     approval: bool = False  # True -> prompt before modifications/commands
+    permission_mode: str = "FULL_ACCESS"  # ASK | ALLOW_FOR_ME | FULL_ACCESS
     verbose: bool = False
     command_timeout: int = 120  # seconds
     request_timeout: int = DEFAULT_REQUEST_TIMEOUT  # seconds; single model request budget
@@ -161,6 +162,17 @@ class AgentConfig:
     def is_safe_mode(self) -> bool:
         """True when modifications/commands require operator approval."""
         return self.approval or self.mode.upper() == "SAFE"
+
+    @property
+    def effective_permission_mode(self) -> str:
+        """Permission mode with the legacy SAFE overlay applied.
+
+        ``SAFE`` always maps to ``ASK``; an explicit permission mode can never
+        weaken the legacy approval guarantee.
+        """
+        if self.is_safe_mode:
+            return "ASK"
+        return self.permission_mode
 
     @property
     def primary_mode(self) -> str:
@@ -366,6 +378,10 @@ def load_config(**overrides) -> AgentConfig:
     # SAFE is a legacy approval overlay; approval is derived from it unless
     # explicitly overridden.
     approval_raw = _env_bool("AGENT_APPROVAL", mode_raw == "SAFE" or False)
+    permission_mode_raw = os.environ.get(
+        "AGENT_PERMISSION_MODE",
+        persisted.get("permission_mode", "ASK" if (approval_raw or mode_raw == "SAFE") else "FULL_ACCESS"),
+    ).strip().upper()
 
     # Intelligence tier influences generation knobs. We resolve it before
     # filling num_ctx etc so env-provided num_ctx still wins.
@@ -418,6 +434,7 @@ def load_config(**overrides) -> AgentConfig:
         "max_iterations": _env_int("AGENT_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS),
         "mode": mode_raw,
         "approval": approval_raw,
+        "permission_mode": permission_mode_raw,
         "verbose": _env_bool("AGENT_VERBOSE", False),
         "command_timeout": _env_int("AGENT_COMMAND_TIMEOUT", 120),
         "request_timeout": _env_int("AGENT_REQUEST_TIMEOUT", DEFAULT_REQUEST_TIMEOUT),
@@ -466,6 +483,13 @@ def _validate(config: AgentConfig) -> None:
     if config.mode.upper() not in (*MODES, "SAFE"):
         raise ValueError(
             f"mode must be one of {', '.join(MODES)} or SAFE, got {config.mode!r}"
+        )
+    from .permissions import PERMISSION_MODES
+
+    if config.permission_mode.upper() not in PERMISSION_MODES:
+        raise ValueError(
+            "permission_mode must be one of "
+            f"{', '.join(PERMISSION_MODES)}, got {config.permission_mode!r}"
         )
     if config.provider not in PROVIDER_NAMES:
         raise ValueError(

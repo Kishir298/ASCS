@@ -152,6 +152,38 @@ stage's timing and any recovery hint on failure.
 
 `--safe` and `--auto` conflict; PLAN/BUILD/AUTO are set with `--mode`.
 
+### Permission modes (separate from task modes)
+
+Task mode decides *what the agent is doing*; permission mode decides *what it
+may do without asking*. Set it with `AGENT_PERMISSION_MODE`.
+
+| Permission mode | Commands | Workspace writes | Notes |
+| --- | --- | --- | --- |
+| `ASK` | every command requires approval | require approval | read-only inspection tools run |
+| `ALLOW_FOR_ME` | verified read-only commands and matching persistent rules run; everything else asks | ask | default for interactive use |
+| `FULL_ACCESS` | no interactive approval inside the workspace | allowed | hard deny list still blocks host-destroying commands |
+
+`SAFE` (legacy) always maps to `ASK` and cannot be weakened by an explicit
+permission mode. The default for non-interactive `AUTO` runs remains
+`FULL_ACCESS` for backward compatibility; choose `ALLOW_FOR_ME` for a safer
+interactive default.
+
+Command analysis inspects the real executable, arguments, working directory and
+shell composition. Chaining (`;`, `&&`, `||`), pipes, redirection, command
+substitution, newlines, interpreter invocation and leading environment
+assignments are treated as opaque and require approval. A command is never
+considered safe just because it begins with an allowed word.
+
+Persistent command rules live in `~/.risa/ascs/permission_rules.json`
+(override with `AGENT_PERMISSION_RULES`). Each rule pins the executable, exact
+argument list and working directory, is revocable by id, and never authorizes
+a compound command. `PermissionManager.approve(..., persistent=True)` adds a
+rule; `RuleStore.revoke(rule_id)` removes it. Session approvals last only for
+the current process.
+
+A workspace is a containment boundary for relative paths and symlink escapes,
+**not** an OS sandbox. `FULL_ACCESS` does not create process isolation.
+
 ## Web UI
 
 ```
@@ -349,6 +381,8 @@ Environment variables (CLI flags win, both override defaults):
 | ------------------------ | ------------------------------------ | --------------------- |
 | `AGENT_MODE`             | `PLAN` / `BUILD` / `AUTO` / `SAFE`   | `AUTO`                |
 | `AGENT_APPROVAL`         | in SAFE mode, auto-approve all       | off (ask each time)   |
+| `AGENT_PERMISSION_MODE`  | `ASK` / `ALLOW_FOR_ME` / `FULL_ACCESS` | `FULL_ACCESS` (AUTO), `ASK` under SAFE |
+| `AGENT_PERMISSION_RULES` | persistent command-rule file         | `~/.risa/ascs/permission_rules.json` |
 | `AGENT_UI_HOST` / `AGENT_UI_PORT` | web UI bind address / port | `127.0.0.1` / `8787` |
 | `OLLAMA_BASE_URL`        | Ollama server URL                    | `http://localhost:11434` |
 | `OLLAMA_MODEL`           | Ollama model                         | `qwen3-coder:30b` (fallback `qwen2.5-coder:14b`) |

@@ -40,7 +40,7 @@ from datetime import UTC
 from typing import Any
 
 from agent import state as _state
-from agent.config import MODIFY_TOOLS, AgentConfig
+from agent.config import AgentConfig
 from agent.core.intent import (
     CONVERSATION as _CONVERSATION,
 )
@@ -233,6 +233,11 @@ class AgentLoop:
         self.log = log or (lambda _msg: None)
         self.event_sink = event_sink or null_sink
         self.approver = approver if approver is not None else DEFAULT_APPROVER
+        from agent.permissions import PermissionManager
+
+        self.permissions = PermissionManager(
+            config.effective_permission_mode, workspace=workspace.root
+        )
         self.should_stop = should_stop or (lambda: False)
         self.tracker = tracker or StateTracker(_state.IDLE)
         self._steps: list[str] = []
@@ -1096,17 +1101,37 @@ class AgentLoop:
             emit_tool_completed(self.event_sink, tool, ok=False, target=target, elapsed=elapsed)
             return git_block
 
-        if self.config.is_safe_mode and tool in MODIFY_TOOLS:
-            display_args = _json.dumps(sorted(arguments.items()))
-            if not self.approver(f"{tool} {display_args}"):
-                self._step(f"[{iteration:02d}] SAFE mode: action declined by operator.")
+        from agent.permissions import Outcome as _PermissionOutcome
+
+        authorization = self.permissions.authorize(tool, arguments)
+        if authorization.outcome is _PermissionOutcome.DENY:
+            self._step(
+                f"[{iteration:02d}] {tool}: HARD-DENIED ({authorization.reason})"
+            )
+            result = ToolResult(
+                tool,
+                f"Blocked by the hard deny list: {authorization.reason}.",
+                ok=False,
+            )
+        elif authorization.outcome is _PermissionOutcome.PROMPT:
+            display = authorization.display or self.permissions.display_for(
+                tool, arguments
+            )
+            if not self.approver(display):
+                self._step(
+                    f"[{iteration:02d}] {self.permissions.mode.value}: "
+                    "action declined by operator."
+                )
                 self._set_state(_state.PLANNING, "Action declined by operator")
                 result = ToolResult(
                     tool,
-                    "Operator declined the action in SAFE mode.",
+                    "Operator declined the action "
+                    f"({authorization.reason}).",
                     ok=False,
                 )
             else:
+                if authorization.analysis is not None:
+                    self.permissions.approve(authorization.analysis)
                 result = execute_tool(tool, arguments, self.ws, self.config)
         else:
             result = execute_tool(tool, arguments, self.ws, self.config)

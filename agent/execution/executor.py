@@ -51,6 +51,7 @@ from agent.execution.tasks import (
 )
 from agent.models import ToolResult, parse_model_reply, tool_result_message
 from agent.ollama import OllamaClient, OllamaError, OllamaResponseError, resilient_chat
+from agent.permissions import Outcome, PermissionManager
 from agent.planning.prompts import system_prompt
 from agent.tools import execute_tool
 from agent.workspace import Workspace
@@ -271,6 +272,14 @@ class TaskExecutor:
         self.run_task = run_task or self._default_run_task
         self.verify = verify or self._verify_task
         self.approver = approver
+        permission_mode = getattr(config, "effective_permission_mode", None)
+        if permission_mode is None:  # defensive: legacy/mocked config objects
+            permission_mode = (
+                "ASK" if getattr(config, "is_safe_mode", False) else "FULL_ACCESS"
+            )
+        self.permissions = PermissionManager(
+            permission_mode, workspace=workspace.root
+        )
         self.git_baseline = git_baseline or set()
         # Phase 1 intent boundary, threaded from AgentLoop.run_graph so task
         # execution enforces the same no-mutation rule as the single-shot
@@ -493,15 +502,14 @@ class TaskExecutor:
 
     # -- mode gating -------------------------------------------------------
 
-    def _requires_approval(self, tool: str) -> bool:
-        """True when the tool needs operator approval (SAFE mode + modifying tool)."""
-        return self.config.is_safe_mode and tool in MODIFY_TOOLS
+    def _check_tool_allowed(
+        self, tool: str, arguments: dict[str, Any] | None = None
+    ) -> ToolResult | None:
+        """Authorize one tool call through the shared permission path.
 
-    def _check_tool_allowed(self, tool: str) -> ToolResult | None:
-        """Check whether the current mode permits this tool.
-
-        Returns ``None`` when the tool is allowed (proceed), or a
-        ``ToolResult(ok=False)`` when it must be blocked.
+        Task mode (PLAN read-only) is applied first, then the permission mode
+        (ASK / ALLOW_FOR_ME / FULL_ACCESS).  Returns ``None`` when allowed, or
+        a ``ToolResult(ok=False)`` explaining the refusal.
         """
         if self.config.is_plan_mode and tool in MODIFY_TOOLS:
             return ToolResult(
@@ -510,22 +518,34 @@ class TaskExecutor:
                 "Switch to BUILD or AUTO mode to make changes.",
                 ok=False,
             )
-        if self._requires_approval(tool):
+        arguments = arguments or {}
+        authorization = self.permissions.authorize(tool, arguments)
+        if authorization.outcome is Outcome.DENY:
+            return ToolResult(
+                tool,
+                f"Blocked by the hard deny list: {authorization.reason}.",
+                ok=False,
+            )
+        if authorization.outcome is Outcome.PROMPT:
             if self.approver is None:
                 return ToolResult(
                     tool,
-                    f"SAFE mode: {tool!r} requires operator approval but no approver "
-                    "is configured. Pass --safe with an interactive session or "
-                    "provide an approver callback.",
+                    f"{authorization.reason}: {tool!r} requires operator approval "
+                    "but no approver is configured. Pass --safe with an "
+                    "interactive session or provide an approver callback.",
                     ok=False,
                 )
-            display = f"{tool}"
+            display = authorization.display or self.permissions.display_for(
+                tool, arguments
+            )
             if not self.approver(display):
                 return ToolResult(
                     tool,
-                    f"SAFE mode: operator declined {tool!r}.",
+                    f"Operator declined {tool!r} ({authorization.reason}).",
                     ok=False,
                 )
+            if authorization.analysis is not None:
+                self.permissions.approve(authorization.analysis)
         return None  # allowed
 
     def _check_intent_allowed(self, tool: str) -> ToolResult | None:
@@ -723,8 +743,8 @@ class TaskExecutor:
                 f"{', '.join(self.config.effective_tools)}).",
                 ok=False,
             )
-        # Mode gate: PLAN = read-only; SAFE = approval before modify.
-        blocked = self._check_tool_allowed(tool)
+        # Mode gate: PLAN = read-only; permission mode decides approvals.
+        blocked = self._check_tool_allowed(tool, arguments)
         if blocked is not None:
             self.log(f"[task {task.id}:{iteration:02d}] {tool}: BLOCKED ({blocked.output[:100]})")
             return blocked
@@ -804,7 +824,7 @@ class TaskExecutor:
                 )
                 continue
             # run_command in verify is gated like any other tool call.
-            blocked = self._check_tool_allowed("run_command")
+            blocked = self._check_tool_allowed("run_command", {"command": payload})
             if blocked is not None:
                 result.steps.append({
                     "step": payload,
